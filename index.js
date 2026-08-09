@@ -29,6 +29,11 @@ async function setUserData(userId, data) {
     await storage.setItem(`user_${userId}`, data);
 }
 
+// 🛡️ معالج الأخطاء العامة
+mainBot.catch((err) => {
+    console.error(`❌ خطأ في النظام:`, err.error);
+});
+
 // 🛡️ Middleware: منع المحظورين
 mainBot.use(async (ctx, next) => {
     if (!ctx.from) return next();
@@ -63,7 +68,7 @@ mainBot.callbackQuery('start_control', async (ctx) => {
     await storage.setItem(`session_${ctx.from.id}`, { state: 'WAITING_TOKEN' });
 });
 
-// 3️⃣ استقبال الرسائل والتوكنات والنصوص والوسائط (تم التعديل ليشمل الصور والرسائل)
+// 3️⃣ استقبال الرسائل والتوكنات والنصوص والوسائط
 mainBot.on('message', async (ctx) => {
     const sessionKey = `session_${ctx.from.id}`;
     const session = await storage.getItem(sessionKey);
@@ -145,45 +150,54 @@ mainBot.on('message', async (ctx) => {
     // إرسال لمستخدم محدد (خطوة 1: أدخل الـ ID)
     if (session.state === 'WAITING_TARGET_USER' && ctx.message.text) {
         const targetUserId = ctx.message.text.trim();
-        await storage.setItem(sessionKey, { state: 'WAITING_TARGET_MSG', botId: session.botId, token: session.token, targetUserId });
-        await ctx.reply(`✉️ أرسل الآن **الرسالة أو الصورة أو النص** الذي تريد إرساله إلى (\`${targetUserId}\`):`, { parse_mode: "Markdown" });
+        await storage.setItem(sessionKey, { 
+            state: 'WAITING_TARGET_MSG', 
+            botId: session.botId, 
+            token: session.token, 
+            targetUserId: Number(targetUserId) || targetUserId 
+        });
+        await ctx.reply(`✉️ أرسل الآن **الرسالة أو النص أو الصورة** للـ ID (\`${targetUserId}\`):`, { parse_mode: "Markdown" });
         return;
     }
 
-    // إرسال لمستخدم محدد (خطوة 2: أرسل النص أو الصورة)
+    // إرسال لمستخدم محدد (خطوة 2: نسَخ الرسالة أو الصورة المباشرة)
     if (session.state === 'WAITING_TARGET_MSG') {
         const { targetUserId, botId, token } = session;
         await storage.removeItem(sessionKey);
 
         try {
-            // نسَخ النص أو الصورة بشكل مباشر بدون تعارض مع المراقبة
+            const payload = {
+                chat_id: targetUserId,
+                from_chat_id: ctx.chat.id,
+                message_id: ctx.message.message_id
+            };
+
             const res = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    chat_id: targetUserId,
-                    from_chat_id: ctx.chat.id,
-                    message_id: ctx.message.message_id
-                })
+                body: JSON.stringify(payload)
             });
 
             const result = await res.json();
 
             if (result.ok) {
-                await ctx.reply(`✅ تم إرسال الرسالة/الصورة إلى \`${targetUserId}\` بنجاح!`, {
+                await ctx.reply(`✅ **تم الإرسال بنجاح!**\nالرسالة وصلت للـ ID: (\`${targetUserId}\`)`, {
                     reply_markup: getBotControlKeyboard(botId),
                     parse_mode: "Markdown"
                 });
             } else {
-                await ctx.reply(`❌ **فشل الإرسال:** ${result.description}\n\n⚠️ تأكد أن هذا المستخدم أرسل رسالة للبوت الفرعي أولاً!`);
+                await ctx.reply(`❌ **فشل الإرسال من تليجرام:**\n\`${result.description}\``, {
+                    reply_markup: getBotControlKeyboard(botId),
+                    parse_mode: "Markdown"
+                });
             }
         } catch (e) {
-            await ctx.reply("❌ تعذر الإرسال. حدث خطأ في الاتصال.");
+            await ctx.reply("❌ حدث خطأ أثناء الاتصال بسيرفر تليجرام.");
         }
         return;
     }
 
-    // تغيير البروفايل عبر Jimp (تعديل يستقبل الصورة فوراً)
+    // تغيير البروفايل عبر Jimp
     if (session.state === 'WAITING_PHOTO' && ctx.message.photo) {
         const { botId, token } = session;
         const photo = ctx.message.photo.pop();
@@ -421,7 +435,7 @@ mainBot.callbackQuery(/^admin_toggle_ban_(\d+)$/, async (ctx) => {
     await ctx.reply(`⚙️ تم تحديث حالة المستخدم \`${ownerId}\`: **${targetData.isBanned ? '🚫 تم الحظر بنجاح' : '✅ تم إلغاء الحظر'}**`, { parse_mode: "Markdown" });
 });
 
-// دالة المراقبة الفردية التي تعمل فقط عند الضغط على زر التشغيل
+// دالة المراقبة الفردية
 function startSpecificBotMonitor(token, botName, ownerId) {
     let offset = 0;
     const interval = setInterval(async () => {
