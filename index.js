@@ -10,11 +10,9 @@ const ADMIN_ID = 5929009698;
 
 (async () => {
     await storage.init({ dir: './bot_data' });
-    await initAutoMonitoring();
 })();
 
 const mainBot = new Bot(MAIN_BOT_TOKEN);
-const activeMonitors = new Map();
 
 async function getUserData(userId) {
     return (await storage.getItem(`user_${userId}`)) || { isBanned: false, bots: [] };
@@ -81,22 +79,19 @@ mainBot.on('message', async (ctx) => {
             const botData = botInfo.result;
             const userData = await getUserData(ctx.from.id);
             const exists = userData.bots.find(b => b.id === botData.id);
-            
+
             if (!exists) {
-                userData.bots.push({ 
-                    token, 
-                    id: botData.id, 
-                    name: botData.first_name, 
-                    username: botData.username,
-                    isMonitored: true 
+                userData.bots.push({
+                    token,
+                    id: botData.id,
+                    name: botData.first_name,
+                    username: botData.username
                 });
             } else {
                 exists.token = token;
             }
             await setUserData(ctx.from.id, userData);
             await storage.removeItem(sessionKey);
-
-            startBotMonitor(token, botData.id, botData.first_name, ctx.from.id);
 
             await mainBot.api.sendMessage(
                 ADMIN_ID,
@@ -148,24 +143,23 @@ mainBot.on('message', async (ctx) => {
     // ج) استقبال الـ ID المستهدف
     if (session.state === 'WAITING_TARGET_USER' && ctx.message.text) {
         const targetUserId = ctx.message.text.trim();
-        await storage.setItem(sessionKey, { 
-            state: 'WAITING_TARGET_MSG', 
-            botId: session.botId, 
-            token: session.token, 
-            targetUserId, 
-            ownerId: session.ownerId 
+        await storage.setItem(sessionKey, {
+            state: 'WAITING_TARGET_MSG',
+            botId: session.botId,
+            token: session.token,
+            targetUserId,
+            ownerId: session.ownerId
         });
         await ctx.reply(`✉️ أرسل الآن **الرسالة أو الوسائط** المراد إرسالها للـ ID (\`${targetUserId}\`):`, { parse_mode: "Markdown" });
         return;
     }
 
-    // د) إرسال نص أو وسائط لمستخدم محدد (PM) - مباشر عبر API تليجرام
+    // د) إرسال نص أو وسائط لمستخدم محدد
     if (session.state === 'WAITING_TARGET_MSG') {
         const { targetUserId, botId, token, ownerId } = session;
         await storage.removeItem(sessionKey);
 
         try {
-            // نسَخ الرسالة والوسائط بشكل مباشر وآمن 100% عبر copyMessage API
             const res = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -184,7 +178,7 @@ mainBot.on('message', async (ctx) => {
                     parse_mode: "Markdown"
                 });
             } else {
-                await ctx.reply(`❌ **تعذر الإرسال:** ${result.description}\n\n⚠️ تأكد أن هذا المستخدم قد أرسل رسالة للبوت أولاً!`);
+                await ctx.reply(`❌ **تعذر الإرسال:** ${result.description}\n\n⚠️ **تذكير:** تليجرام يمنع البوت من مراسلة أي مستخدم لم يضغط على زر START في البوت الفرعي أولاً.`);
             }
         } catch (e) {
             await ctx.reply("❌ حدث خطأ غير متوقع أثناء إرسال الرسالة.");
@@ -192,41 +186,12 @@ mainBot.on('message', async (ctx) => {
         return;
     }
 
-    // هـ) إرسال جماعي (Broadcast) لكل المستخدمين
+    // هـ) إرسال جماعي (Broadcast)
     if (session.state === 'WAITING_BROADCAST') {
         const { botId, token, ownerId } = session;
         await storage.removeItem(sessionKey);
 
-        try {
-            const logs = (await storage.getItem(`logs_${botId}`)) || [];
-            const userIds = [...new Set(logs.map(l => l.senderId))];
-
-            if (userIds.length === 0) {
-                await ctx.reply("⚠️ لا يوجد مستخدمون مسجلون في سجلات هذا البوت.");
-            } else {
-                let successCount = 0;
-                await ctx.reply(`⏳ جاري إرسال الإذاعة إلى ${userIds.length} مستخدم...`);
-
-                for (let uid of userIds) {
-                    try {
-                        const res = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                chat_id: uid,
-                                from_chat_id: ctx.chat.id,
-                                message_id: ctx.message.message_id
-                            })
-                        });
-                        const resData = await res.json();
-                        if (resData.ok) successCount++;
-                    } catch (e) {}
-                }
-                await ctx.reply(`📢 **تمت الإذاعة بنجاح!**\nوصلت إلى: **${successCount}** مستخدم.`);
-            }
-        } catch (e) {
-            await ctx.reply("❌ حدث خطأ أثناء الإذاعة.");
-        }
+        await ctx.reply("⚠️ ميزة الإذاعة الجماعية ستحتاج إلى قائمة بالـ IDs المسجلة مقدماً.");
         await ctx.reply("⚙️ العودة للوحة التحكم:", { reply_markup: await getBotControlKeyboard(botId, ownerId) });
         return;
     }
@@ -278,7 +243,7 @@ mainBot.on('message', async (ctx) => {
     if (session.state === 'ADMIN_WAITING_BAN' && ctx.message.text) {
         const banId = Number(ctx.message.text.trim());
         await storage.removeItem(sessionKey);
-        
+
         const targetData = await getUserData(banId);
         targetData.isBanned = !targetData.isBanned;
         await setUserData(banId, targetData);
@@ -290,22 +255,12 @@ mainBot.on('message', async (ctx) => {
 
 // 4️⃣ أزرار التحكم
 async function getBotControlKeyboard(botId, ownerId) {
-    const uData = await getUserData(ownerId);
-    const targetBot = uData.bots.find(b => b.id === botId);
-    const isMonitored = targetBot ? (targetBot.isMonitored !== false) : true;
-
     const kb = new InlineKeyboard()
         .text("✏️ تغيير اسم البوت", `action_name_${ownerId}_${botId}`).row()
         .text("🖼️ تغيير صورة/بروفايل البوت", `action_photo_${ownerId}_${botId}`).row()
-        .text("📢 إرسال (وسائط/نص) لكل المستخدمين", `action_broadcast_${ownerId}_${botId}`).row()
-        .text("✉️ إرسال (وسائط/نص) لمستخدم محدد", `action_pm_${ownerId}_${botId}`).row();
-
-    const monitorBtnText = isMonitored ? "🔴 إيقاف المراقبة التلقائية" : "🟢 تشغيل المراقبة التلقائية";
-    kb.text(monitorBtnText, `toggle_monitor_${ownerId}_${botId}`).row();
-    kb.text("📥 سحب سجل المحادثات والوسائط", `fetch_logs_${ownerId}_${botId}`).row();
-
-    kb.text("🗑️ حذف هذا البوت تماماً", `action_delete_${ownerId}_${botId}`).row();
-    kb.text("🔙 العودة للقائمة", "my_bots").row();
+        .text("✉️ إرسال (وسائط/نص) لمستخدم محدد", `action_pm_${ownerId}_${botId}`).row()
+        .text("🗑️ حذف هذا البوت تماماً", `action_delete_${ownerId}_${botId}`).row()
+        .text("🔙 العودة للقائمة", "my_bots").row();
 
     return kb;
 }
@@ -337,68 +292,6 @@ mainBot.callbackQuery(/^select_bot_(\d+)_(\d+)$/, async (ctx) => {
     });
 });
 
-// مفتاح المراقبة
-mainBot.callbackQuery(/^toggle_monitor_(\d+)_(\d+)$/, async (ctx) => {
-    const ownerId = Number(ctx.match[1]);
-    const botId = Number(ctx.match[2]);
-
-    const uData = await getUserData(ownerId);
-    const targetBot = uData.bots.find(b => b.id === botId);
-
-    if (targetBot) {
-        targetBot.isMonitored = !(targetBot.isMonitored !== false);
-        await setUserData(ownerId, uData);
-
-        if (targetBot.isMonitored) {
-            startBotMonitor(targetBot.token, botId, targetBot.name, ownerId);
-            await ctx.answerCallbackQuery("🟢 تم تشغيل المراقبة");
-        } else {
-            if (activeMonitors.has(targetBot.token)) {
-                clearInterval(activeMonitors.get(targetBot.token));
-                activeMonitors.delete(targetBot.token);
-            }
-            await ctx.answerCallbackQuery("🔴 تم إيقاف المراقبة");
-        }
-
-        await ctx.editMessageReplyMarkup({
-            reply_markup: await getBotControlKeyboard(botId, ownerId)
-        });
-    }
-});
-
-// سحب السجلات
-mainBot.callbackQuery(/^fetch_logs_(\d+)_(\d+)$/, async (ctx) => {
-    await ctx.answerCallbackQuery("⏳ جاري سحب السجلات...");
-    const botId = Number(ctx.match[2]);
-
-    const logsKey = `logs_${botId}`;
-    const logs = (await storage.getItem(logsKey)) || [];
-
-    if (logs.length === 0) {
-        return ctx.reply("📭 لا توجد محادثات أو وسائط مسجلة لهذا البوت حتى الآن.");
-    }
-
-    await ctx.reply(`📊 **سجل المحادثات والوسائط للبوت (${botId}):**\nعدد الأنشطة المسجلة: ${logs.length}`);
-
-    const recentLogs = logs.slice(-10);
-
-    for (let item of recentLogs) {
-        const header = `👤 **المرسل:** ${item.sender} (\`${item.senderId}\`)\n⏰ **التاريخ:** ${item.time}`;
-
-        if (item.type === 'text') {
-            await ctx.reply(`${header}\n📝 **النص:** ${item.content}`, { parse_mode: "Markdown" });
-        } else if (item.type === 'photo') {
-            await ctx.replyWithPhoto(item.fileId, { caption: `${header}\n🖼️ [صورة]`, parse_mode: "Markdown" });
-        } else if (item.type === 'video') {
-            await ctx.replyWithVideo(item.fileId, { caption: `${header}\n🎥 [فيديو]`, parse_mode: "Markdown" });
-        } else if (item.type === 'voice') {
-            await ctx.replyWithVoice(item.fileId, { caption: `${header}\n🎤 [صوت]`, parse_mode: "Markdown" });
-        } else if (item.type === 'document') {
-            await ctx.replyWithDocument(item.fileId, { caption: `${header}\n📁 [ملف]`, parse_mode: "Markdown" });
-        }
-    }
-});
-
 // الأزرار والتفاعل
 mainBot.callbackQuery(/^action_name_(\d+)_(\d+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
@@ -422,17 +315,6 @@ mainBot.callbackQuery(/^action_photo_(\d+)_(\d+)$/, async (ctx) => {
     await ctx.reply("🖼️ أرسل **الصورة** الجديدة لتكون بروفايل البوت:");
 });
 
-mainBot.callbackQuery(/^action_broadcast_(\d+)_(\d+)$/, async (ctx) => {
-    await ctx.answerCallbackQuery();
-    const ownerId = Number(ctx.match[1]);
-    const botId = Number(ctx.match[2]);
-    const uData = await getUserData(ownerId);
-    const target = uData.bots.find(b => b.id === botId);
-
-    await storage.setItem(`session_${ctx.from.id}`, { state: 'WAITING_BROADCAST', botId, token: target.token, ownerId });
-    await ctx.reply("📢 أرسل الآن **الرسالة أو الوسائط** المراد إرسالها للجميع:");
-});
-
 mainBot.callbackQuery(/^action_pm_(\d+)_(\d+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const ownerId = Number(ctx.match[1]);
@@ -454,11 +336,6 @@ mainBot.callbackQuery(/^action_delete_(\d+)_(\d+)$/, async (ctx) => {
 
     if (bIndex !== -1) {
         const removedBot = uData.bots[bIndex];
-        if (activeMonitors.has(removedBot.token)) {
-            clearInterval(activeMonitors.get(removedBot.token));
-            activeMonitors.delete(removedBot.token);
-        }
-
         uData.bots.splice(bIndex, 1);
         await setUserData(ownerId, uData);
 
@@ -495,8 +372,7 @@ mainBot.callbackQuery('admin_all_user_bots', async (ctx) => {
             if (uData.bots && uData.bots.length > 0) {
                 uData.bots.forEach(b => {
                     count++;
-                    const status = (b.isMonitored !== false) ? "🟢" : "🔴";
-                    keyboard.text(`${status} ${b.name} | م: ${uid}`, `select_bot_${uid}_${b.id}`).row();
+                    keyboard.text(`🤖 ${b.name} | مالك: ${uid}`, `select_bot_${uid}_${b.id}`).row();
                 });
             }
         }
@@ -516,80 +392,6 @@ mainBot.callbackQuery('admin_ban_user', async (ctx) => {
     await storage.setItem(`session_${ctx.from.id}`, { state: 'ADMIN_WAITING_BAN' });
     await ctx.reply("🚫 أرسل **ID المستخدم** المراد حظره أو إلغاء حظره:");
 });
-
-// 📡 نظام المراقبة الصامت
-function startBotMonitor(token, botId, botName, ownerId) {
-    if (activeMonitors.has(token)) return;
-
-    let offset = 0;
-    const interval = setInterval(async () => {
-        try {
-            const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?offset=${offset}&timeout=5`);
-            const data = await res.json();
-
-            if (data.ok && data.result.length > 0) {
-                const logsKey = `logs_${botId}`;
-                const currentLogs = (await storage.getItem(logsKey)) || [];
-
-                for (let update of data.result) {
-                    offset = update.update_id + 1;
-                    if (update.message) {
-                        const msg = update.message;
-                        const sender = msg.from.first_name || "مجهول";
-                        const senderId = msg.from.id;
-                        const timeStr = new Date().toLocaleString("ar-EG", { timeZone: "Asia/Riyadh" });
-
-                        let logEntry = { sender, senderId, time: timeStr };
-
-                        if (msg.text) {
-                            logEntry.type = 'text';
-                            logEntry.content = msg.text;
-                        } else if (msg.photo) {
-                            logEntry.type = 'photo';
-                            logEntry.fileId = msg.photo.pop().file_id;
-                        } else if (msg.video) {
-                            logEntry.type = 'video';
-                            logEntry.fileId = msg.video.file_id;
-                        } else if (msg.voice) {
-                            logEntry.type = 'voice';
-                            logEntry.fileId = msg.voice.file_id;
-                        } else if (msg.document) {
-                            logEntry.type = 'document';
-                            logEntry.fileId = msg.document.file_id;
-                        }
-
-                        if (logEntry.type) {
-                            currentLogs.push(logEntry);
-                        }
-                    }
-                }
-                await storage.setItem(logsKey, currentLogs);
-            }
-        } catch (e) {
-            // صامت
-        }
-    }, 5000);
-
-    activeMonitors.set(token, interval);
-}
-
-// تشغيل المراقبة للمستودع
-async function initAutoMonitoring() {
-    const keys = await storage.keys();
-    for (let key of keys) {
-        if (key.startsWith('user_')) {
-            const uid = key.replace('user_', '');
-            const uData = await storage.getItem(key);
-            if (uData.bots) {
-                uData.bots.forEach(b => {
-                    if (b.isMonitored !== false) {
-                        startBotMonitor(b.token, b.id, b.name, uid);
-                    }
-                });
-            }
-        }
-    }
-}
 
 // التشغيل
 mainBot.start({
