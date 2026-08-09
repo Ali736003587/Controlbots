@@ -14,7 +14,6 @@ const ADMIN_ID = 5929009698;
 })();
 
 const mainBot = new Bot(MAIN_BOT_TOKEN);
-const activeMonitors = new Map();
 
 async function getUserData(userId) {
     return (await storage.getItem(`user_${userId}`)) || { isBanned: false, bots: [] };
@@ -68,7 +67,7 @@ mainBot.on('message', async (ctx) => {
 
     if (session.state === 'WAITING_NEW_NAME' && ctx.message.text) {
         const { botId, token } = session;
-        const res = await fetch(`https://api.telegram.org/bot${token}/setMyName?name=${encodeURIComponent(ctx.message.text.trim())}`);
+        await fetch(`https://api.telegram.org/bot${token}/setMyName?name=${encodeURIComponent(ctx.message.text.trim())}`);
         await storage.removeItem(sessionKey);
         await ctx.reply(`✅ تم تغيير الاسم.`, { reply_markup: getBotControlKeyboard(botId) });
         return;
@@ -80,56 +79,61 @@ mainBot.on('message', async (ctx) => {
         return;
     }
 
-    // هنا تعديل الإرسال المباشر
     if (session.state === 'WAITING_TARGET_MSG') {
         const { targetUserId, botId, token } = session;
         await storage.removeItem(sessionKey);
         let response;
-
         try {
             if (ctx.message.text) {
                 const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ chat_id: targetUserId, text: ctx.message.text })
                 });
                 response = await res.json();
             } else if (ctx.message.photo) {
                 const photoId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
                 const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ chat_id: targetUserId, photo: photoId })
                 });
                 response = await res.json();
             }
-
             if (response && response.ok) {
-                await ctx.reply(`✅ تم الإرسال بنجاح للمستخدم (\`${targetUserId}\`)`, { reply_markup: getBotControlKeyboard(botId), parse_mode: "Markdown" });
+                await ctx.reply(`✅ تم الإرسال بنجاح!`, { reply_markup: getBotControlKeyboard(botId) });
             } else {
-                await ctx.reply(`❌ فشل: \`${response?.description || "نوع غير مدعوم"}\``, { reply_markup: getBotControlKeyboard(botId), parse_mode: "Markdown" });
+                await ctx.reply(`❌ فشل: ${response?.description || "خطأ"}`, { reply_markup: getBotControlKeyboard(botId) });
             }
-        } catch (e) {
-            await ctx.reply("❌ حدث خطأ.");
-        }
+        } catch (e) { await ctx.reply("❌ حدث خطأ."); }
         return;
     }
 
+    // تعديل معالجة الصورة لضمان الإرسال
     if (session.state === 'WAITING_PHOTO' && ctx.message.photo) {
         const { botId, token } = session;
         const photo = ctx.message.photo.pop();
         const file = await ctx.api.getFile(photo.file_id);
         const fileUrl = `https://api.telegram.org/file/bot${MAIN_BOT_TOKEN}/${file.file_path}`;
         
+        await ctx.reply("⏳ جاري المعالجة...");
         const image = await Jimp.read(fileUrl);
         await image.resize(500, 500);
         const buffer = await image.getBufferAsync(Jimp.MIME_JPEG);
+
         const formData = new FormData();
         formData.append("photo", new Blob([buffer], { type: "image/jpeg" }), "photo.jpg");
 
-        await fetch(`https://api.telegram.org/bot${token}/setMyProfilePhoto`, { method: "POST", body: formData });
-        await storage.removeItem(sessionKey);
-        await ctx.reply("🚀 تم تغيير صورة البوت بنجاح!", { reply_markup: getBotControlKeyboard(botId) });
+        const res = await fetch(`https://api.telegram.org/bot${token}/setMyProfilePhoto`, { 
+            method: "POST", 
+            body: formData 
+        });
+        const result = await res.json();
+
+        if (result.ok) {
+            await storage.removeItem(sessionKey);
+            await ctx.reply("🚀 تم تغيير صورة البوت بنجاح! (إذا لم تظهر، انتظر قليلاً أو افتح من متصفح الكمبيوتر)", { reply_markup: getBotControlKeyboard(botId) });
+        } else {
+            await ctx.reply(`❌ فشل تغيير الصورة: ${result.description}`);
+        }
         return;
     }
 });
@@ -141,7 +145,6 @@ function getBotControlKeyboard(botId) {
         .text("✉️ إرسال لمستخدم", `action_pm_${botId}`).row();
 }
 
-// معالجات الكيبورد
 mainBot.callbackQuery(/^action_name_(\d+)$/, async (ctx) => {
     const botId = Number(ctx.match[1]);
     const userData = await getUserData(ctx.from.id);
