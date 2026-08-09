@@ -8,7 +8,6 @@
   },
   "dependencies": {
     "grammy": "^1.34.0",
-    "jimp": "^0.22.12",
     "node-persist": "^0.0.6"
   }
 }
