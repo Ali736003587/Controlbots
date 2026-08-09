@@ -1,0 +1,13 @@
+{
+  "name": "token-security-lab",
+  "version": "1.0.0",
+  "description": "مختبر توعية أمن بوتات تيليجرام",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "grammy": "^1.34.0",
+    "node-persist": "^0.0.6"
+  }
+}
